@@ -1,0 +1,8 @@
+# Example config. Copy to local/config.yaml (git-ignored) and fill in real values.
+provider: digitalocean          # adapter name
+sizes:                          # abstract tiers, mapped per provider
+  small: s-1vcpu-2gb
+region: nyc1
+ttl_minutes: 60                 # reaper destroys instances past their deadline
+tags:
+  managed-by: agent-fleet
