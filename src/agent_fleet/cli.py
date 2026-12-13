@@ -77,6 +77,42 @@ def cmd_reap(args) -> int:
     return 0
 
 
+def cmd_run(args) -> int:
+    from pathlib import Path as _P
+
+    from .core.runner import RunError, parse_env_file, run_task
+
+    provider = _provider(args.provider)
+    task_text = _P(args.task_file).expanduser().read_text() if args.task_file else sys.stdin.read()
+    env_path = _P(args.env_file).expanduser()
+    if not env_path.exists():
+        raise SystemExit(f"env file not found: {env_path}")
+    env = parse_env_file(env_path.read_text())
+    result = run_task(
+        provider,
+        job_name=args.name,
+        task=task_text,
+        model=args.model,
+        env=env,
+        ssh_key_path=args.ssh_key,
+        known_hosts=args.known_hosts,
+        output_root=_P(args.output_dir),
+        size=args.size,
+        region=args.region,
+        image=args.image,
+        ttl_minutes=args.ttl_minutes,
+    )
+    print(json.dumps({
+        "job_id": result.job_id,
+        "droplet_id": result.droplet_id,
+        "exit_code": result.exit_code,
+        "output_dir": str(result.output_dir),
+    }))
+    if result.exit_code:
+        print(f"worker exited {result.exit_code}; see {result.output_dir}/stderr.txt", file=sys.stderr)
+    return 0 if result.exit_code == 0 else 2
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="agent-fleet")
     parser.add_argument("--provider", default=os.environ.get("AGENT_FLEET_PROVIDER", "digitalocean"))
@@ -102,10 +138,24 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--dry-run", action="store_true")
     rp.set_defaults(func=cmd_reap)
 
+    rn = sub.add_parser("run", help="run one task on a fresh worker and destroy it")
+    rn.add_argument("--name", required=True, help="job name: lowercase letters, digits, dashes")
+    rn.add_argument("--task-file", help="file with the task text; reads stdin if omitted")
+    rn.add_argument("--model", default="opencode-go/claude-haiku-5-5")
+    rn.add_argument("--env-file", default="~/.config/agent-fleet/env", help="only OPENCODE_API_KEY is forwarded")
+    rn.add_argument("--ssh-key", default="~/.ssh/agent-fleet_ed25519")
+    rn.add_argument("--known-hosts", default="~/.config/agent-fleet/known_hosts")
+    rn.add_argument("--output-dir", default="~/.local/share/agent-fleet/runs")
+    rn.add_argument("--size", default="s-1vcpu-2gb")
+    rn.add_argument("--region", default="nyc1")
+    rn.add_argument("--image", default="ubuntu-24-04-x64")
+    rn.add_argument("--ttl-minutes", type=int, default=30)
+    rn.set_defaults(func=cmd_run)
+
     args = parser.parse_args(argv)
     try:
         return args.func(args)
-    except (DigitalOceanError, ValueError, OSError) as exc:
+    except (DigitalOceanError, ValueError, OSError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
