@@ -35,8 +35,14 @@ def test_env_file_quotes_values_safely():
 def test_remote_script_contains_no_secret_values():
     script = render_remote_script("opencode-go/claude-haiku-5-5")
     assert "OPENCODE_API_KEY" not in script
-    assert "pi -p --model" in script
+    assert "pi -p --no-context-files --no-prompt-templates --model" in script
     assert "rm -f env" in script
+
+
+def test_worker_run_ignores_untrusted_context_files():
+    script = render_remote_script("opencode-go/claude-haiku-5-5")
+    assert "--no-context-files" in script
+    assert "--no-prompt-templates" in script
 
 
 def test_model_name_is_validated():

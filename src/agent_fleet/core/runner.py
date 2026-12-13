@@ -83,7 +83,9 @@ def render_remote_script(model: str, timeout_seconds: int = 600) -> str:
 export PATH="$HOME/.local/bin:$HOME/node/bin:$PATH" PI_TELEMETRY=0
 cd "$HOME/{REMOTE_JOB_DIR}" || exit 1
 set -a; . ./env; set +a
-timeout {timeout_seconds} pi -p --model {shlex.quote(model)} "$(cat task.txt)" > result.txt 2> stderr.txt
+# --no-context-files: do not load AGENTS.md / CLAUDE.md from the working directory.
+# Those files are untrusted input on a worker. --no-prompt-templates likewise stops template discovery.
+timeout {timeout_seconds} pi -p --no-context-files --no-prompt-templates --model {shlex.quote(model)} "$(cat task.txt)" > result.txt 2> stderr.txt
 echo $? > exit_code
 rm -f env
 """
