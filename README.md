@@ -137,6 +137,15 @@ Implement `Provider` in `providers/base.py`: `create_instance`, `destroy_instanc
 
 Tests run without network access or real credentials.
 
+A live check that workers ignore untrusted `AGENTS.md` files creates one real VM, costs a few
+cents, and is never run by the tests. Run it on purpose:
+
+```bash
+.venv/bin/python scripts/verify_context_isolation.py --yes
+```
+
+It prints `PASS`, `FAIL`, or `INCONCLUSIVE`, and destroys its VM in all cases.
+
 ## Contributing
 
 Keep it public-safe: no real hostnames, IP addresses, account IDs, or keys in code, tests, or
