@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import re
 
-NODE_VERSION = "22.12.0"
-NODE_SHA256 = "22982235e1b71fa8850f82edd09cdae7e3f32df1764a9ec298c72d25ef2c164f"
-PI_PACKAGE = "@mariozechner/pi-coding-agent"
-PI_VERSION = "0.73.1"
+NODE_VERSION = "22.19.0"
+NODE_SHA256 = "c0649af18e6a24f6fe5535a3e86b341dd49a8e71117c8b68bde973ef834f16f2"
+# pi 1.10.0 is the current, MIT-licensed package (renamed from @mariozechner/pi-coding-agent).
+# Older builds omit the x-opencode-session header, which OpenCode Go requires.
+PI_PACKAGE = "@earendil-works/pi-coding-agent"
+PI_VERSION = "1.10.0"
 
 _PUBKEY_RE = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]+( [^\r\n]*)?$")
 
