@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,13 @@ from agent_fleet.tools.robots import (
 )
 
 GITHUB_FIXTURE = Path(__file__).parent / "fixtures" / "github_robots.txt"
+# Also run against the worker's policy.js by tests/js/policy.test.mjs, so the two cannot drift.
+SHARED_CASES = json.loads((Path(__file__).parent / "fixtures" / "robots_cases.json").read_text())
+
+
+@pytest.mark.parametrize("case", SHARED_CASES, ids=lambda c: c["name"])
+def test_shared_cases(case):
+    assert is_allowed(parse_robots(case["robots"]), case["path"]) is case["allowed"]
 
 
 def test_star_group_allows_everything_when_only_allow_root():
@@ -70,10 +78,10 @@ def test_real_github_file_blocks_ai_crawlers_and_not_us_on_public_pages():
     text = GITHUB_FIXTURE.read_text()
     groups = parse_robots(text)
     # Our group is "*" on github.com, so an ordinary public repo page is decided by "*" rules.
-    assert pick_group(groups).agents  # a group was found
-    # Named AI crawler groups exist in the file, and must not be what we select.
+    assert pick_group(groups).agents == ["*"]
+    # Named AI crawler groups exist in the file, so the choice above is a real one.
     named = [g for g in groups if any(a in ("gptbot", "claudebot") for a in g.agents)]
-    assert named and pick_group(groups) not in named
+    assert named
 
 
 def test_unreadable_robots_fails_closed(monkeypatch):

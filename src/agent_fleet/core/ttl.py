@@ -6,6 +6,7 @@ import re
 import time
 
 from ..providers.base import Provider
+from .teardown import TeardownError, destroy_and_confirm
 
 MANAGED_KEY = "managed-by"
 MANAGED_VALUE = "agent-fleet"
@@ -13,6 +14,16 @@ MANAGED_TAG = f"{MANAGED_KEY}:{MANAGED_VALUE}"
 EXPIRES_KEY = "expires-at"
 
 _JOB_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+
+
+class ReapError(RuntimeError):
+    """Some expired instances could not be confirmed destroyed."""
+
+    def __init__(self, handled: list[str], failed: dict[str, str]) -> None:
+        detail = "; ".join(f"{id_}: {reason}" for id_, reason in failed.items())
+        super().__init__(f"could not confirm removal of {len(failed)} instance(s): {detail}")
+        self.handled = handled
+        self.failed = failed
 
 
 def make_job_id(name: str) -> str:
@@ -45,9 +56,13 @@ def reap(
       1. Only instances carrying the managed-by tag are considered.
       2. Any id in protect_ids (for example, the controller's own host) is never touched.
       3. A missing or unreadable deadline counts as expired (fail closed).
+
+    Each removal is confirmed. One failure does not stop the rest; ReapError is raised at the
+    end and lists every instance that could not be confirmed gone.
     """
     now = time.time() if now is None else now
     handled: list[str] = []
+    failed: dict[str, str] = {}
     for inst in provider.list_instances(MANAGED_TAG):
         if inst.id in protect_ids:
             continue
@@ -61,6 +76,12 @@ def reap(
             expired = True
         if expired:
             if not dry_run:
-                provider.destroy_instance(inst.id)
+                try:
+                    destroy_and_confirm(provider, inst.id)
+                except TeardownError as exc:
+                    failed[inst.id] = str(exc)
+                    continue
             handled.append(inst.id)
+    if failed:
+        raise ReapError(handled, failed)
     return handled

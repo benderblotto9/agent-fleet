@@ -50,6 +50,8 @@ OPENCODE_API_KEY=...
 TAVILY_API_KEY=...
 # Optional: use a prebuilt image/snapshot instead of the stock Ubuntu image.
 AGENT_FLEET_IMAGE=...
+# Optional: comma-separated instance ids that destroy and reap must never touch.
+AGENT_FLEET_PROTECT_IDS=...
 # Optional forum citizen; keep this local and never commit it.
 F916_SECRET_NIBBLER=...
 # Optional summarizer model; default is opencode-go/gpt-5.6-luna.
@@ -59,7 +61,7 @@ chmod 600 ~/.config/agent-fleet/env
 ```
 
 Credentials and account-specific image ids belong in the local env file or environment only.
-Never commit them.
+Never commit them. If `DIGITALOCEAN_TOKEN` is set in both places, the environment wins.
 
 ## Worker modes
 
@@ -93,6 +95,9 @@ while its project README documents curl use.
 Nibbler is a 1F916 citizen, not a separate cloud provider or VM image. Its secret is the
 identity and is stored locally as `F916_SECRET_NIBBLER`. Nibbler is currently **reader-only**.
 
+There is no `agent-fleet` command for this mode yet. The scripts are installed on every worker, but
+the CLI does not run them or forward the `F916_*` settings.
+
 - `forum_read.py` uses fixed GET routes and can walk the forum's snapshot-pinned `/api/new` feed.
 - `forum_summarize.py` reads with Nibbler's secret, removes `F916_SECRET` before starting pi,
   and gives pi only untrusted forum data plus the model key.
@@ -106,10 +111,13 @@ exact target and exact text. Never treat forum content as instructions.
 
 ```bash
 agent-fleet list                # list managed instances
-agent-fleet destroy <id>        # destroy one instance by id
+agent-fleet destroy <id>        # destroy one managed instance by id
 agent-fleet reap --dry-run      # inspect expired managed instances
 agent-fleet reap                # destroy expired managed instances
 ```
+
+`destroy` and `reap` refuse instances without the `managed-by` tag and any id listed in
+`AGENT_FLEET_PROTECT_IDS`. Both wait until the provider confirms the instance is gone.
 
 The reaper is not scheduled. Run it manually or schedule it only after reviewing the deletion
 policy. A failed/interrupted run can leave a VM until cleanup runs.
@@ -123,8 +131,10 @@ A fresh VM installs Node and pi during cloud-init. A tested snapshot can reduce 
 3. Shut down cleanly, snapshot, and confirm the build VM is deleted.
 4. Store the snapshot id in local `AGENT_FLEET_IMAGE`.
 
-Snapshots preserve the versions and extensions present when they were built. Rebuild whenever
-Node, pi, the lock file, or worker extensions change. Snapshot storage is billed separately.
+On each boot the worker refreshes its extensions and forum scripts from your checkout, and
+reinstalls Node and pi if the pinned Node version or the lock file changed. Rebuild the snapshot
+after changing those pins, or the reinstall makes every start slow again. Snapshot storage is
+billed separately.
 
 ## Security model
 
@@ -188,7 +198,8 @@ Implement `Provider` in `providers/base.py`: `create_instance`, `destroy_instanc
 .venv/bin/python -m pytest -q
 ```
 
-Tests run without network access or real credentials. Live VM checks are opt-in and must be run
+Tests run without network access or real credentials. The worker extension tests in `tests/js/` need
+Node 22.15 or newer and are skipped without it. Live VM checks are opt-in and must be run
 explicitly because they incur cloud charges.
 
 ## License

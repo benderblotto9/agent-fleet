@@ -66,24 +66,20 @@ export function parseRobots(text) {
   return groups;
 }
 
+// Rules for the most specific agent name that matches our token, else for "*".
+// A file may repeat a name in several groups. Their rules are combined (RFC 9309, 2.2.1).
 export function pickGroup(groups, token = AGENT_TOKEN) {
   const t = token.toLowerCase();
   let best = null;
-  let bestLen = -1;
-  let star = null;
   for (const g of groups) {
     for (const a of g.agents) {
-      if (a === "*") {
-        star = star || g;
-      } else if (t.startsWith(a) || t.includes(a)) {
-        if (a.length > bestLen) {
-          best = g;
-          bestLen = a.length;
-        }
-      }
+      if (a !== "*" && t.includes(a) && (best === null || a.length > best.length)) best = a;
     }
   }
-  return best || star;
+  const name = best ?? "*";
+  const matching = groups.filter((g) => g.agents.includes(name));
+  if (!matching.length) return null;
+  return { agents: [name], rules: matching.flatMap((g) => g.rules) };
 }
 
 function patternToRegex(pattern) {

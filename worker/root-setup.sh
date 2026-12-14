@@ -11,12 +11,14 @@ expected_lock_sha=$(sha256sum "$SRC/package-lock.json" | cut -c1-64)
 
 # Fast path: a snapshot built by this script already has the tools and a matching manifest.
 # cloud-init re-runs runcmd on every new droplet, so skip the reinstall when it matches.
+# The manifest does not cover the extensions and forum scripts, so always refresh those.
 if [ -f "$MANIFEST" ] && [ -x "$AGENT_HOME/node/bin/node" ] && python3 -c '
 import json, sys
 m = json.load(open(sys.argv[1]))
 sys.exit(0 if m.get("lock_sha256") == sys.argv[2] and m.get("node") == sys.argv[3] else 1)
 ' "$MANIFEST" "$expected_lock_sha" "v$NODE_VERSION"; then
-  echo "agent-fleet: tools already installed and match the lock; skipping"
+  echo "agent-fleet: tools already installed and match the lock; refreshing worker files only"
+  runuser -u agent -- env HOME="$AGENT_HOME" bash "$SRC/user-install.sh" --files-only
   touch /var/lib/agent-fleet-ready
   exit 0
 fi

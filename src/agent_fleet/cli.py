@@ -9,15 +9,20 @@ import sys
 from pathlib import Path
 
 from .bootstrap import render_cloud_init
-from .core.ttl import MANAGED_TAG, build_tags, reap
+from .core.teardown import destroy_and_confirm
+from .core.ttl import MANAGED_KEY, MANAGED_TAG, MANAGED_VALUE, ReapError, build_tags, reap
+from .providers.base import InstanceNotFound
 from .providers.digitalocean import DigitalOceanError, DigitalOceanProvider
 
 DEFAULT_KEY = Path("~/.ssh/agent-fleet_ed25519.pub").expanduser()
 
 
-def _provider(name: str):
+def _provider(name: str, settings: dict[str, str]):
+    """Build the adapter. A token in the process environment wins over the env file."""
     if name == "digitalocean":
-        return DigitalOceanProvider()
+        return DigitalOceanProvider(
+            token=os.environ.get("DIGITALOCEAN_TOKEN") or settings.get("DIGITALOCEAN_TOKEN")
+        )
     raise SystemExit(f"unknown provider: {name}")
 
 
@@ -34,9 +39,10 @@ def _load_env_settings() -> dict[str, str]:
 def cmd_up(args) -> int:
     from .core.image import resolve_image
 
-    provider = _provider(args.provider)
+    settings = _load_env_settings()
+    provider = _provider(args.provider, settings)
     pubkey = Path(args.ssh_public_key).expanduser().read_text()
-    image = resolve_image(args.image, _load_env_settings())
+    image = resolve_image(args.image, settings)
     tags = build_tags(args.name, args.ttl_minutes)
     inst = provider.create_instance(
         name=f"{args.name}",
@@ -52,15 +58,25 @@ def cmd_up(args) -> int:
 
 
 def cmd_list(args) -> int:
-    provider = _provider(args.provider)
+    provider = _provider(args.provider, _load_env_settings())
     for inst in provider.list_instances(MANAGED_TAG):
         print(json.dumps({"id": inst.id, "name": inst.name, "ip": inst.public_ip, "status": inst.status, "tags": inst.tags}))
     return 0
 
 
 def cmd_destroy(args) -> int:
-    provider = _provider(args.provider)
-    provider.destroy_instance(args.id)
+    """Destroy one instance, but only if this tool manages it and it is not protected."""
+    settings = _load_env_settings()
+    provider = _provider(args.provider, settings)
+    if args.id in _protect_ids(settings):
+        raise RuntimeError(f"refusing to destroy {args.id}: it is a protected id")
+    try:
+        inst = provider.get_instance(args.id)
+    except InstanceNotFound:
+        raise RuntimeError(f"no instance with id {args.id}") from None
+    if inst.tags.get(MANAGED_KEY) != MANAGED_VALUE:
+        raise RuntimeError(f"refusing to destroy {args.id}: it is not tagged {MANAGED_TAG}")
+    destroy_and_confirm(provider, args.id)
     print(json.dumps({"destroyed": args.id}))
     return 0
 
@@ -68,11 +84,17 @@ def cmd_destroy(args) -> int:
 METADATA_ID_URL = "http://169.254.169.254/metadata/v1/id"
 
 
-def _self_protect_ids() -> frozenset[str]:
-    """Ids the reaper must never destroy: this host, if it can read its own metadata."""
+def _protect_ids(settings: dict[str, str]) -> frozenset[str]:
+    """Ids that must never be destroyed.
+
+    Combines AGENT_FLEET_PROTECT_IDS from the process environment and from the env file, plus
+    this host's own id if it can read its own metadata.
+    """
     import urllib.request
 
-    ids = set(filter(None, os.environ.get("AGENT_FLEET_PROTECT_IDS", "").split(",")))
+    ids: set[str] = set()
+    for source in (os.environ, settings):
+        ids.update(i.strip() for i in source.get("AGENT_FLEET_PROTECT_IDS", "").split(",") if i.strip())
     try:
         with urllib.request.urlopen(METADATA_ID_URL, timeout=2) as resp:
             self_id = resp.read().decode().strip()
@@ -84,8 +106,14 @@ def _self_protect_ids() -> frozenset[str]:
 
 
 def cmd_reap(args) -> int:
-    provider = _provider(args.provider)
-    handled = reap(provider, dry_run=args.dry_run, protect_ids=_self_protect_ids())
+    settings = _load_env_settings()
+    provider = _provider(args.provider, settings)
+    try:
+        handled = reap(provider, dry_run=args.dry_run, protect_ids=_protect_ids(settings))
+    except ReapError as exc:
+        # Still report what was destroyed, then fail with the ids that were not.
+        print(json.dumps({"dry_run": args.dry_run, "handled": exc.handled, "failed": sorted(exc.failed)}))
+        raise
     print(json.dumps({"dry_run": args.dry_run, "handled": handled}))
     return 0
 
@@ -95,12 +123,12 @@ def cmd_run(args) -> int:
 
     from .core.runner import RunError, parse_env_file, run_task
 
-    provider = _provider(args.provider)
     task_text = _P(args.task_file).expanduser().read_text() if args.task_file else sys.stdin.read()
     env_path = _P(args.env_file).expanduser()
     if not env_path.exists():
         raise SystemExit(f"env file not found: {env_path}")
     env = parse_env_file(env_path.read_text())
+    provider = _provider(args.provider, env)
     from .core.image import resolve_image
 
     image = resolve_image(args.image, env)
@@ -147,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     ls = sub.add_parser("list", help="list managed instances")
     ls.set_defaults(func=cmd_list)
 
-    de = sub.add_parser("destroy", help="destroy one instance by id")
+    de = sub.add_parser("destroy", help="destroy one managed instance by id")
     de.add_argument("id")
     de.set_defaults(func=cmd_destroy)
 
@@ -159,16 +187,18 @@ def main(argv: list[str] | None = None) -> int:
     rn.add_argument("--name", required=True, help="job name: lowercase letters, digits, dashes")
     rn.add_argument("--task-file", help="file with the task text; reads stdin if omitted")
     rn.add_argument("--model", default="opencode-go/claude-haiku-5-5")
-    rn.add_argument("--env-file", default="~/.config/agent-fleet/env", help="only OPENCODE_API_KEY is forwarded")
+    rn.add_argument("--env-file", default="~/.config/agent-fleet/env",
+                    help="only OPENCODE_API_KEY is sent to the worker, plus TAVILY_API_KEY with --research")
     rn.add_argument("--ssh-key", default="~/.ssh/agent-fleet_ed25519")
-    rn.add_argument("--known-hosts", default="~/.config/agent-fleet/known_hosts")
+    rn.add_argument("--known-hosts", default=None,
+                    help="known_hosts file to use; defaults to a fresh temporary file for each run")
     rn.add_argument("--output-dir", default="~/.local/share/agent-fleet/runs")
     rn.add_argument("--size", default="s-1vcpu-2gb")
     rn.add_argument("--region", default="nyc1")
     rn.add_argument("--image", default=None, help="defaults to AGENT_FLEET_IMAGE, else the stock Ubuntu image")
     rn.add_argument("--ttl-minutes", type=int, default=30)
     rn.add_argument("--research", action="store_true",
-                    help="research job: web_search only, no shell or file tools; gets TAVILY_API_KEY")
+                    help="research job: web_search and web_fetch only, no shell or file tools; gets TAVILY_API_KEY")
     rn.set_defaults(func=cmd_run)
 
     args = parser.parse_args(argv)

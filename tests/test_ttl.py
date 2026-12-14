@@ -1,8 +1,8 @@
 import pytest
 
 from agent_fleet.bootstrap import render_cloud_init
-from agent_fleet.core.ttl import EXPIRES_KEY, MANAGED_TAG, build_tags, make_job_id, reap
-from agent_fleet.providers.base import Instance, Provider
+from agent_fleet.core.ttl import EXPIRES_KEY, MANAGED_TAG, ReapError, build_tags, make_job_id, reap
+from agent_fleet.providers.base import Instance, InstanceNotFound, Provider
 
 
 class FakeProvider(Provider):
@@ -23,7 +23,9 @@ class FakeProvider(Provider):
         return list(self.instances)
 
     def get_instance(self, instance_id):
-        raise NotImplementedError
+        if instance_id in self.destroyed:
+            raise InstanceNotFound(instance_id)
+        return next(i for i in self.instances if i.id == instance_id)
 
 
 def _inst(id_, expires):
@@ -63,6 +65,21 @@ def test_dry_run_destroys_nothing():
     p = FakeProvider([_inst("old", 100)])
     assert reap(p, now=1_000, dry_run=True) == ["old"]
     assert p.destroyed == []
+
+
+def test_reap_continues_after_a_failure_and_reports_it():
+    class Flaky(FakeProvider):
+        def destroy_instance(self, instance_id):
+            if instance_id == "stuck":
+                raise OSError("network down")
+            super().destroy_instance(instance_id)
+
+    p = Flaky([_inst("stuck", 100), _inst("old", 100)])
+    with pytest.raises(ReapError, match="stuck") as info:
+        reap(p, now=1_000)
+    assert info.value.handled == ["old"]
+    assert list(info.value.failed) == ["stuck"]
+    assert p.destroyed == ["old"]
 
 
 def test_build_tags_sets_deadline():

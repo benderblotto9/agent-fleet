@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from agent_fleet.core import runner
@@ -170,3 +172,39 @@ def test_research_forwards_search_key_only_for_research(monkeypatch):
     research = select_forwarded_env(env, DEFAULT_FORWARD_ENV + RESEARCH_FORWARD_ENV)
     assert research == {"OPENCODE_API_KEY": "m", "TAVILY_API_KEY": "t"}
     assert "DIGITALOCEAN_TOKEN" not in research
+
+
+def _known_hosts_used(monkeypatch, pubkey_file, tmp_path, **kwargs):
+    """Run a task that fails at the readiness check; return the known_hosts path ssh would get."""
+    seen = []
+
+    def not_ready(host, key_path, known_hosts, timeout_seconds):
+        seen.append(known_hosts)
+        raise RunError("stop here")
+
+    monkeypatch.setattr(runner, "_wait_for_ready", not_ready)
+    with pytest.raises(RunError, match="stop here"):
+        runner.run_task(
+            FakeProvider(),
+            job_name="kh",
+            task="hi",
+            model="opencode-go/claude-haiku-5-5",
+            env={},
+            ssh_key_path=str(pubkey_file),
+            output_root=tmp_path / "out",
+            **kwargs,
+        )
+    return Path(seen[0])
+
+
+def test_each_run_gets_its_own_known_hosts(monkeypatch, pubkey_file, tmp_path):
+    # Clouds reuse IPs, so a host key remembered from an earlier VM must not carry over.
+    first = _known_hosts_used(monkeypatch, pubkey_file, tmp_path)
+    second = _known_hosts_used(monkeypatch, pubkey_file, tmp_path)
+    assert first != second
+    assert not first.parent.exists() and not second.parent.exists()
+
+
+def test_explicit_known_hosts_is_used(monkeypatch, pubkey_file, tmp_path):
+    mine = tmp_path / "mine"
+    assert _known_hosts_used(monkeypatch, pubkey_file, tmp_path, known_hosts=str(mine)) == mine

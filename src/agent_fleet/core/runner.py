@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import shlex
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -200,8 +201,8 @@ def run_task(
     model: str,
     env: dict[str, str],
     ssh_key_path: str,
-    known_hosts: str,
     output_root: Path,
+    known_hosts: str | None = None,
     size: str = "s-1vcpu-2gb",
     region: str = "nyc1",
     image: str = "ubuntu-24-04-x64",
@@ -221,6 +222,12 @@ def run_task(
     forwarded = select_forwarded_env(env, forward_env)
     script = render_remote_script(model, run_timeout_seconds, research=research)
 
+    # Clouds reuse IP addresses. A known_hosts file kept between runs would hold a dead VM's key
+    # and make ssh refuse the new VM, so by default each run starts with an empty one. The key
+    # seen on first contact is still pinned for the rest of the run.
+    tmp = tempfile.TemporaryDirectory(prefix="agent-fleet-", ignore_cleanup_errors=True)
+    kh = str(Path(known_hosts).expanduser()) if known_hosts else str(Path(tmp.name) / "known_hosts")
+
     inst = provider.create_instance(
         name=job_id,
         size=size,
@@ -232,7 +239,6 @@ def run_task(
     )
     droplet_id = inst.id
     key_path = str(Path(ssh_key_path).expanduser())
-    kh = str(Path(known_hosts).expanduser())
     try:
         host = _wait_for_ip(provider, droplet_id, boot_timeout_seconds)
         _wait_for_ready(host, key_path, kh, boot_timeout_seconds)
@@ -256,6 +262,8 @@ def run_task(
             destroy_and_confirm(provider, droplet_id)
         except TeardownError as exc:  # report the id so the reaper can finish the job
             raise RunError(f"FAILED to confirm droplet {droplet_id} is destroyed; run `agent-fleet reap`: {exc}") from None
+        finally:
+            tmp.cleanup()
 
     out_dir = output_root.expanduser() / job_id
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -6,6 +6,7 @@ Rules, in order:
     An unreadable file is not treated as permission.
   * A 4xx response means "no rules", as the Robots Exclusion Protocol describes. That is allowed.
   * Pick the most specific group for our agent name. If none, use the "*" group.
+  * If that name appears in several groups, their rules are combined.
   * Within a group, the longest matching rule wins. On a tie, Allow beats Disallow.
   * Paths are matched with the usual '*' and '$' wildcards.
 
@@ -65,19 +66,21 @@ def parse_robots(text: str) -> list[Group]:
 
 
 def pick_group(groups: list[Group], token: str = AGENT_TOKEN) -> Group | None:
-    """Most specific group whose agent name is a prefix match of our token, else '*'."""
+    """Rules for the most specific agent name that matches our token, else for '*'.
+
+    A file may repeat a name in several groups. Their rules are combined (RFC 9309, 2.2.1).
+    """
     token = token.lower()
-    best: Group | None = None
-    best_len = -1
-    star: Group | None = None
+    best: str | None = None
     for g in groups:
         for a in g.agents:
-            if a == "*":
-                star = star or g
-            elif token.startswith(a) or a in token:
-                if len(a) > best_len:
-                    best, best_len = g, len(a)
-    return best or star
+            if a != "*" and a in token and (best is None or len(a) > len(best)):
+                best = a
+    name = "*" if best is None else best
+    matching = [g for g in groups if name in g.agents]
+    if not matching:
+        return None
+    return Group(agents=[name], rules=[rule for g in matching for rule in g.rules])
 
 
 def _pattern_to_regex(pattern: str) -> re.Pattern:
