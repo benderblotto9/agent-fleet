@@ -80,6 +80,22 @@ def test_run_uses_the_token_from_its_env_file(monkeypatch, tmp_path):
     assert seen == ["from-run-file"]
 
 
+def test_run_honours_the_env_file_variable(monkeypatch, tmp_path):
+    # The fixture points AGENT_FLEET_ENV_FILE at tmp_path/env.
+    (tmp_path / "env").write_text("DIGITALOCEAN_TOKEN=from-variable\n")
+    task = tmp_path / "task.txt"
+    task.write_text("hi")
+    seen = []
+
+    def fake_run_task(provider, **kwargs):
+        seen.append(provider._token)
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr("agent_fleet.core.runner.run_task", fake_run_task)
+    assert cli.main(["run", "--name", "x", "--task-file", str(task)]) == 1
+    assert seen == ["from-variable"]
+
+
 def test_destroy_removes_a_managed_instance(use, capsys):
     p = use(FakeProvider(_inst("1", MANAGED)))
     assert cli.main(["destroy", "1"]) == 0

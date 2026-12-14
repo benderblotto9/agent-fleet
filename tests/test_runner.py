@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -233,3 +234,109 @@ def test_temporary_known_hosts_is_removed_when_creation_fails(monkeypatch, pubke
             output_root=tmp_path / "out",
         )
     assert info.value and list(temp_root.iterdir()) == []
+
+
+def _fake_worker(monkeypatch, replies):
+    """Make ssh answer from `replies`, a map of command fragment to stdout or an exception."""
+    monkeypatch.setattr(runner, "_wait_for_ready", lambda *a, **k: None)
+    monkeypatch.setattr(runner, "check_worker_manifest", lambda *a, **k: {})
+
+    def ssh(host, key, kh, command, stdin=None, timeout=120):
+        for fragment, reply in replies.items():
+            if fragment in command:
+                if isinstance(reply, Exception):
+                    raise reply
+                return subprocess.CompletedProcess([], 0, reply, b"")
+        return subprocess.CompletedProcess([], 0, b"", b"")
+
+    monkeypatch.setattr(runner, "_ssh", ssh)
+
+
+def _run(provider, pubkey_file, tmp_path):
+    return runner.run_task(
+        provider,
+        job_name="job1",
+        task="hi",
+        model="opencode-go/claude-haiku-5-5",
+        env={},
+        ssh_key_path=str(pubkey_file),
+        output_root=tmp_path / "out",
+    )
+
+
+GOOD_REPLIES = {"cat ~/job/result.txt": b"answer", "stderr.txt": b"warning", "exit_code": b"0\n"}
+
+
+def test_successful_run_saves_output_and_destroys_the_droplet(monkeypatch, pubkey_file, tmp_path):
+    provider = FakeProvider()
+    _fake_worker(monkeypatch, GOOD_REPLIES)
+    result = _run(provider, pubkey_file, tmp_path)
+    assert (result.output, result.stderr, result.exit_code) == ("answer", "warning", 0)
+    assert (result.output_dir / "result.txt").read_text() == "answer"
+    assert (result.output_dir / "stderr.txt").read_text() == "warning"
+    assert provider.destroyed == ["42"]
+
+
+def test_result_survives_an_unconfirmed_teardown(monkeypatch, pubkey_file, tmp_path):
+    def unconfirmed(*a, **k):
+        raise runner.TeardownError("lookup failed")
+
+    _fake_worker(monkeypatch, GOOD_REPLIES)
+    monkeypatch.setattr(runner, "destroy_and_confirm", unconfirmed)
+    with pytest.raises(RunError, match="droplet 42.*result was saved in"):
+        _run(FakeProvider(), pubkey_file, tmp_path)
+    assert (tmp_path / "out/job1/result.txt").read_text() == "answer"
+
+
+def test_result_survives_a_later_fetch_failure(monkeypatch, pubkey_file, tmp_path):
+    provider = FakeProvider()
+    _fake_worker(monkeypatch, {**GOOD_REPLIES, "stderr.txt": runner.SshTimeout("slow")})
+    with pytest.raises(RunError, match="slow"):
+        _run(provider, pubkey_file, tmp_path)
+    assert (tmp_path / "out/job1/result.txt").read_text() == "answer"
+    assert provider.destroyed == ["42"]
+
+
+def test_ssh_timeout_is_a_run_error(monkeypatch):
+    def slow(*a, **k):
+        raise subprocess.TimeoutExpired("ssh", 5)
+
+    monkeypatch.setattr(runner.subprocess, "run", slow)
+    with pytest.raises(RunError, match="timed out after 5s"):
+        runner._ssh("203.0.113.7", "k", "kh", "true", timeout=5)
+
+
+def test_ssh_timeout_while_booting_is_retried(monkeypatch):
+    replies = [runner.SshTimeout("slow"), subprocess.CompletedProcess([], 0, b"status: done\nREADY\n", b"")]
+
+    def ssh(*a, **k):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(runner, "_ssh", ssh)
+    monkeypatch.setattr(runner.time, "sleep", lambda s: None)
+    runner._wait_for_ready("203.0.113.7", "k", "kh", 60)
+    assert replies == []
+
+
+@pytest.mark.parametrize("research", [False, True])
+@pytest.mark.parametrize("task", ["x" * 200_000, "--help", "@env", "$(id) `id` \"quoted\""],
+                         ids=["large", "dash", "at", "shell"])
+def test_task_reaches_pi_unchanged_on_stdin(tmp_path, task, research):
+    """Run the real script against a stand-in pi that records its arguments and stdin."""
+    pi = tmp_path / ".local/bin/pi"
+    pi.parent.mkdir(parents=True)
+    pi.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > args.txt\ncat\n')
+    pi.chmod(0o755)
+    job = tmp_path / "job"
+    job.mkdir()
+    (job / "task.txt").write_text(task)
+    (job / "env").write_text("OPENCODE_API_KEY=k\n")
+    script = render_remote_script("opencode-go/claude-haiku-5-5", research=research)
+    subprocess.run(["bash", "-c", script], env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, check=True)
+    assert (job / "exit_code").read_text() == "0\n"
+    assert (job / "result.txt").read_text() == task
+    assert (job / "args.txt").read_text().splitlines()[-2:] == ["--model", "opencode-go/claude-haiku-5-5"]
+    assert not (job / "env").exists()

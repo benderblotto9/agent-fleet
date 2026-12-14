@@ -26,11 +26,17 @@ def _provider(name: str, settings: dict[str, str]):
     raise SystemExit(f"unknown provider: {name}")
 
 
+def _env_file_path(explicit: str | None = None) -> Path:
+    """The env file to use: --env-file, else AGENT_FLEET_ENV_FILE, else the default path."""
+    path = explicit or os.environ.get("AGENT_FLEET_ENV_FILE") or "~/.config/agent-fleet/env"
+    return Path(path).expanduser()
+
+
 def _load_env_settings() -> dict[str, str]:
-    """Read ~/.config/agent-fleet/env (or AGENT_FLEET_ENV_FILE). Returns {} if absent."""
+    """Read the env file. Returns {} if absent."""
     from .core.runner import parse_env_file
 
-    path = Path(os.environ.get("AGENT_FLEET_ENV_FILE", "~/.config/agent-fleet/env")).expanduser()
+    path = _env_file_path()
     if not path.exists():
         return {}
     return parse_env_file(path.read_text())
@@ -124,7 +130,7 @@ def cmd_run(args) -> int:
     from .core.runner import RunError, parse_env_file, run_task
 
     task_text = _P(args.task_file).expanduser().read_text() if args.task_file else sys.stdin.read()
-    env_path = _P(args.env_file).expanduser()
+    env_path = _env_file_path(args.env_file)
     if not env_path.exists():
         raise SystemExit(f"env file not found: {env_path}")
     env = parse_env_file(env_path.read_text())
@@ -187,8 +193,8 @@ def main(argv: list[str] | None = None) -> int:
     rn.add_argument("--name", required=True, help="job name: lowercase letters, digits, dashes")
     rn.add_argument("--task-file", help="file with the task text; reads stdin if omitted")
     rn.add_argument("--model", default="opencode-go/claude-haiku-5-5")
-    rn.add_argument("--env-file", default="~/.config/agent-fleet/env",
-                    help="only OPENCODE_API_KEY is sent to the worker, plus TAVILY_API_KEY with --research")
+    rn.add_argument("--env-file", default=None,
+                    help="defaults to AGENT_FLEET_ENV_FILE, else ~/.config/agent-fleet/env; only OPENCODE_API_KEY is sent to the worker, plus TAVILY_API_KEY with --research")
     rn.add_argument("--ssh-key", default="~/.ssh/agent-fleet_ed25519")
     rn.add_argument("--known-hosts", default=None,
                     help="known_hosts file to use; defaults to a fresh temporary file for each run")

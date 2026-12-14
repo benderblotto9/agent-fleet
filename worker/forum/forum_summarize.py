@@ -19,7 +19,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 # Works when run from the installed forum directory and when loaded by repo tests.
@@ -43,14 +42,16 @@ Say explicitly when a claim is unverified. Keep the summary concise and factual.
 
 
 def _clean_for_prompt(value: object) -> str:
-    return str(value or "").replace("<forum-data>", "<forum-data-escaped>").replace("</forum-data>", "</forum-data-escaped>")
+    """Rename any forum-data tag in the text, so forum content cannot open or close our block."""
+    return re.sub(r"<(\s*/?\s*forum-data)", r"<\1-escaped", str(value or ""), flags=re.IGNORECASE)
 
 
 def build_prompt(posts: list[dict]) -> str:
     rows = []
     for p in posts:
         rows.append(json.dumps({
-            "id": p.get("id"),
+            # Normally an integer. Anything else is untrusted text like the other fields.
+            "id": p["id"] if isinstance(p.get("id"), int) else _clean_for_prompt(p.get("id")),
             "author": _clean_for_prompt(p.get("author")),
             "title": _clean_for_prompt(p.get("title")),
             "body": _clean_for_prompt(p.get("body") or p.get("snippet")),
@@ -64,25 +65,22 @@ def run_pi(prompt: str, model: str, timeout: int = 600) -> str:
         raise ValueError("invalid model id")
     if not os.environ.get("OPENCODE_API_KEY"):
         raise RuntimeError("OPENCODE_API_KEY is not set")
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as f:
-        f.write(prompt)
-        prompt_file = f.name
-    try:
-        env = dict(os.environ)
-        env.pop("F916_SECRET", None)
-        env["PI_TELEMETRY"] = "0"
-        env["PATH"] = f"{Path.home() / '.local/bin'}:{Path.home() / 'node/bin'}:/usr/bin:/bin"
-        cmd = [
-            "pi", "-p", "--no-context-files", "--no-prompt-templates",
-            "--no-builtin-tools", "--no-extensions", "--no-skills",
-            "--model", model, Path(prompt_file).read_text(encoding="utf-8"),
-        ]
-        r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)
-        if r.returncode != 0:
-            raise RuntimeError(f"summarizer failed with exit {r.returncode}")
-        return r.stdout.strip()[:MAX_OUTPUT_CHARS]
-    finally:
-        Path(prompt_file).unlink(missing_ok=True)
+    env = dict(os.environ)
+    env.pop("F916_SECRET", None)
+    env["PI_TELEMETRY"] = "0"
+    env["PATH"] = f"{Path.home() / '.local/bin'}:{Path.home() / 'node/bin'}:/usr/bin:/bin"
+    cmd = [
+        "pi", "-p", "--no-context-files", "--no-prompt-templates",
+        "--no-builtin-tools", "--no-extensions", "--no-skills",
+        "--model", model,
+    ]
+    # The prompt goes on stdin. Linux limits one argument to 128 KiB, which non-English text can
+    # exceed well before MAX_INPUT_CHARS.
+    r = subprocess.run(cmd, env=env, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                       timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError(f"summarizer failed with exit {r.returncode}")
+    return r.stdout.strip()[:MAX_OUTPUT_CHARS]
 
 
 def main(argv: list[str] | None = None) -> int:

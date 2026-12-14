@@ -35,6 +35,10 @@ class RunError(RuntimeError):
     pass
 
 
+class SshTimeout(RunError):
+    """An ssh command did not finish in time."""
+
+
 @dataclass(frozen=True)
 class RunResult:
     job_id: str
@@ -86,7 +90,8 @@ def render_remote_script(model: str, timeout_seconds: int = 600, research: bool 
 
     Normal jobs keep pi's built-in tools and do not load extensions, as before.
     Research jobs turn off the built-in tools (no bash, no file writes) and load only the
-    web_search extension. Nothing in the task text can change these flags.
+    web extensions. The task goes to pi on stdin, not as an argument: Linux limits one argument to
+    128 KiB, and pi would read a task starting with "-" or "@" as an option or a file name.
     """
     if not _MODEL_RE.match(model):
         raise RunError("model name contains unexpected characters")
@@ -105,7 +110,7 @@ cd "$HOME/{REMOTE_JOB_DIR}" || exit 1
 set -a; . ./env; set +a
 # --no-context-files: do not load AGENTS.md / CLAUDE.md from the working directory.
 # Those files are untrusted input on a worker. --no-prompt-templates likewise stops template discovery.
-timeout {timeout_seconds} pi -p --no-context-files --no-prompt-templates {tool_flags} --model {shlex.quote(model)} "$(cat task.txt)" > result.txt 2> stderr.txt
+timeout {timeout_seconds} pi -p --no-context-files --no-prompt-templates {tool_flags} --model {shlex.quote(model)} < task.txt > result.txt 2> stderr.txt
 echo $? > exit_code
 rm -f env
 """
@@ -121,7 +126,10 @@ def _ssh(host: str, key_path: str, known_hosts: str, command: str,
         "-o", f"UserKnownHostsFile={known_hosts}",
         f"agent@{host}", command,
     ]
-    return subprocess.run(args, input=stdin, capture_output=True, timeout=timeout)
+    try:
+        return subprocess.run(args, input=stdin, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise SshTimeout(f"ssh to the worker timed out after {timeout}s") from None
 
 
 def _wait_for_ip(provider: Provider, droplet_id: str, timeout_seconds: int) -> str:
@@ -150,7 +158,7 @@ def _wait_for_ready(host: str, key_path: str, known_hosts: str, timeout_seconds:
                 raise RunError("bootstrap failed on worker (cloud-init status: error)")
             if r.returncode == 0 and "status: done" in out and "READY" in out:
                 return
-        except subprocess.TimeoutExpired:
+        except SshTimeout:
             pass
         time.sleep(10)
     raise RunError("worker bootstrap did not finish in time")
@@ -243,6 +251,8 @@ def run_task(
         raise
     droplet_id = inst.id
     key_path = str(Path(ssh_key_path).expanduser())
+    out_dir = output_root.expanduser() / job_id
+    saved = False
     try:
         host = _wait_for_ip(provider, droplet_id, boot_timeout_seconds)
         _wait_for_ready(host, key_path, kh, boot_timeout_seconds)
@@ -258,19 +268,23 @@ def run_task(
                     timeout=run_timeout_seconds + 60), "run pi")
 
         output = _check(_ssh(host, key_path, kh, f"cat ~/{REMOTE_JOB_DIR}/result.txt 2>/dev/null"), "fetch result").decode(errors="replace")
+        # Save each piece as it arrives, so a later failure (even in teardown) cannot lose it.
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "result.txt").write_text(output)
+        saved = True
         stderr = _check(_ssh(host, key_path, kh, f"tail -c 4000 ~/{REMOTE_JOB_DIR}/stderr.txt 2>/dev/null"), "fetch stderr").decode(errors="replace")
+        (out_dir / "stderr.txt").write_text(stderr)
         code_raw = _check(_ssh(host, key_path, kh, f"cat ~/{REMOTE_JOB_DIR}/exit_code 2>/dev/null"), "fetch exit code").decode().strip()
         exit_code = int(code_raw) if code_raw.isdigit() else None
     finally:
         try:
             destroy_and_confirm(provider, droplet_id)
         except TeardownError as exc:  # report the id so the reaper can finish the job
-            raise RunError(f"FAILED to confirm droplet {droplet_id} is destroyed; run `agent-fleet reap`: {exc}") from None
+            where = f" (the result was saved in {out_dir})" if saved else ""
+            raise RunError(
+                f"FAILED to confirm droplet {droplet_id} is destroyed; run `agent-fleet reap`: {exc}{where}"
+            ) from None
         finally:
             tmp.cleanup()
 
-    out_dir = output_root.expanduser() / job_id
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "result.txt").write_text(output)
-    (out_dir / "stderr.txt").write_text(stderr)
     return RunResult(job_id, droplet_id, exit_code, output, stderr, out_dir)
