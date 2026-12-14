@@ -8,7 +8,7 @@ from agent_fleet.core.runner import (
     render_remote_script,
     select_forwarded_env,
 )
-from agent_fleet.providers.base import Instance, Provider
+from agent_fleet.providers.base import Instance, InstanceNotFound, Provider
 
 
 def test_parse_env_file_handles_quotes_comments_and_blanks():
@@ -66,6 +66,9 @@ class FakeProvider(Provider):
         return []
 
     def get_instance(self, instance_id):
+        # Once destroyed, the instance is gone, so teardown confirmation succeeds at once.
+        if instance_id in self.destroyed:
+            raise InstanceNotFound(instance_id)
         return Instance(id=instance_id, name="x", public_ip="203.0.113.7", status="active")
 
 

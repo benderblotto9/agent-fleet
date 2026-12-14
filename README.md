@@ -72,6 +72,19 @@ agent-fleet reap                # destroy them
 
 Options for `run`: `--size`, `--region`, `--image`, `--ttl-minutes` (default 30).
 
+### Faster starts with a snapshot
+
+A fresh VM spends a few minutes in cloud-init installing Node and pi. You can bake those into a
+snapshot once and pass its id to `--image`:
+
+1. Create a VM from the default image, wait for it to finish bootstrapping, power it off
+   (`shutdown`, then `power_off` if needed), and take a `snapshot` action.
+2. Destroy the build VM and confirm it is gone.
+3. Use the snapshot id with `agent-fleet run --image <snapshot-id>`.
+
+Snapshots are billed per GB per month. Re-bake the snapshot whenever you change the pinned Node
+or pi versions in `bootstrap.py`, because the snapshot will otherwise keep the old ones.
+
 ## Operating guidance
 
 Use these practices whenever you run this tool:

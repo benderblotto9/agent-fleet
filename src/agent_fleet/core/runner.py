@@ -20,6 +20,7 @@ from pathlib import Path
 
 from ..bootstrap import render_cloud_init
 from ..providers.base import Provider
+from .teardown import TeardownError, destroy_and_confirm
 from .ttl import build_tags, make_job_id
 
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._/:-]{1,120}$")
@@ -115,6 +116,11 @@ def _wait_for_ip(provider: Provider, droplet_id: str, timeout_seconds: int) -> s
 
 
 def _wait_for_ready(host: str, key_path: str, known_hosts: str, timeout_seconds: int) -> None:
+    """Wait until SSH answers and the worker reports ready.
+
+    A fresh VM (or one booted from a snapshot) can refuse or time out SSH for a while. Those
+    failures are retried. Only an explicit cloud-init error is treated as fatal.
+    """
     deadline = time.time() + timeout_seconds
     probe = "cloud-init status 2>/dev/null | head -1; test -f /var/lib/agent-fleet-ready && echo READY"
     while time.time() < deadline:
@@ -123,7 +129,7 @@ def _wait_for_ready(host: str, key_path: str, known_hosts: str, timeout_seconds:
             out = r.stdout.decode(errors="replace")
             if "status: error" in out:
                 raise RunError("bootstrap failed on worker (cloud-init status: error)")
-            if "status: done" in out and "READY" in out:
+            if r.returncode == 0 and "status: done" in out and "READY" in out:
                 return
         except subprocess.TimeoutExpired:
             pass
@@ -193,9 +199,9 @@ def run_task(
         exit_code = int(code_raw) if code_raw.isdigit() else None
     finally:
         try:
-            provider.destroy_instance(droplet_id)
-        except Exception as exc:  # report the id so the reaper can finish the job
-            raise RunError(f"FAILED to destroy droplet {droplet_id}; run `agent-fleet reap`: {exc}") from None
+            destroy_and_confirm(provider, droplet_id)
+        except TeardownError as exc:  # report the id so the reaper can finish the job
+            raise RunError(f"FAILED to confirm droplet {droplet_id} is destroyed; run `agent-fleet reap`: {exc}") from None
 
     out_dir = output_root.expanduser() / job_id
     out_dir.mkdir(parents=True, exist_ok=True)

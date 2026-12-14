@@ -15,6 +15,10 @@ class Instance:
     tags: dict[str, str] = field(default_factory=dict)
 
 
+class InstanceNotFound(LookupError):
+    """The provider reports no instance with this id."""
+
+
 class Provider(ABC):
     """Minimal cloud surface the fleet core depends on."""
 

@@ -8,13 +8,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .base import Instance, Provider
+from .base import Instance, InstanceNotFound, Provider
 
 API_BASE = "https://api.digitalocean.com/v2"
 
 
 class DigitalOceanError(RuntimeError):
     """Raised for configuration problems and failed API calls."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def _tags_to_strings(tags: dict[str, str]) -> list[str]:
@@ -59,7 +63,7 @@ class DigitalOceanProvider(Provider):
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors="replace")[:300]
-            raise DigitalOceanError(f"{method} {path} failed: HTTP {exc.code}: {detail}") from None
+            raise DigitalOceanError(f"{method} {path} failed: HTTP {exc.code}: {detail}", status=exc.code) from None
 
     @staticmethod
     def _to_instance(d: dict) -> Instance:
@@ -104,7 +108,11 @@ class DigitalOceanProvider(Provider):
         return self._to_instance(resp["droplet"])
 
     def destroy_instance(self, instance_id: str) -> None:
-        self._request("DELETE", f"/droplets/{instance_id}")
+        try:
+            self._request("DELETE", f"/droplets/{instance_id}")
+        except DigitalOceanError as exc:
+            if exc.status != 404:  # already gone is fine
+                raise
 
     def list_instances(self, tag: str) -> list[Instance]:
         results: list[Instance] = []
@@ -119,5 +127,10 @@ class DigitalOceanProvider(Provider):
             page += 1
 
     def get_instance(self, instance_id: str) -> Instance:
-        resp = self._request("GET", f"/droplets/{instance_id}")
+        try:
+            resp = self._request("GET", f"/droplets/{instance_id}")
+        except DigitalOceanError as exc:
+            if exc.status == 404:
+                raise InstanceNotFound(instance_id) from None
+            raise
         return self._to_instance(resp["droplet"])
