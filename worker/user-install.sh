@@ -22,3 +22,8 @@ npm ci --omit=dev --ignore-scripts --no-audit --no-fund --silent
 
 mkdir -p "$HOME/.local/bin"
 ln -sf "$HOME/worker/node_modules/.bin/pi" "$HOME/.local/bin/pi"
+
+# Research jobs load the web-search extension from this fixed path (see core/runner.py).
+mkdir -p "$HOME/.local/share/agent-fleet/extensions/web-search"
+cp "$SRC/extensions/web-search/index.js" "$SRC/extensions/web-search/package.json" \
+  "$HOME/.local/share/agent-fleet/extensions/web-search/"
