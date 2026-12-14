@@ -82,6 +82,10 @@ write_files:
     permissions: '0644'
     encoding: gzip+base64
     content: {web_fetch_package_json}
+  - path: /usr/local/share/agent-fleet/forum/forum_read.py
+    permissions: '0755'
+    encoding: gzip+base64
+    content: {forum_read}
   - path: /usr/local/share/agent-fleet/forum/forum_summarize.py
     permissions: '0755'
     encoding: gzip+base64
@@ -150,6 +154,7 @@ def render_cloud_init(public_key: str) -> str:
         npmrc=_b64_gz((WORKER_DIR / ".npmrc").read_bytes()),
         web_search_js=_b64_gz((EXT_DIR / "web-search" / "index.js").read_bytes()),
         web_search_pkg=_b64_gz((EXT_DIR / "web-search" / "package.json").read_bytes()),
+        forum_read=_b64_gz((WORKER_DIR / "forum" / "forum_read.py").read_bytes()),
         forum_summarize=_b64_gz((WORKER_DIR / "forum" / "forum_summarize.py").read_bytes()),
         web_fetch_index_js=_b64_gz((EXT_DIR / "web-fetch" / "index.js").read_bytes()),
         web_fetch_policy_js=_b64_gz((EXT_DIR / "web-fetch" / "policy.js").read_bytes()),
