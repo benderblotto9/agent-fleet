@@ -26,6 +26,7 @@ from .ttl import build_tags, make_job_id
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._/:-]{1,120}$")
 _ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 DEFAULT_FORWARD_ENV = ("OPENCODE_API_KEY",)
+RESEARCH_FORWARD_ENV = ("TAVILY_API_KEY",)
 REMOTE_JOB_DIR = "job"
 
 
@@ -74,19 +75,34 @@ def render_env_file(values: dict[str, str]) -> str:
     return "".join(f"{k}={shlex.quote(v)}\n" for k, v in values.items())
 
 
-def render_remote_script(model: str, timeout_seconds: int = 600) -> str:
-    """Script that runs on the worker. It contains no secrets; keys come from the env file."""
+# Extensions that research jobs may use. Paths are fixed on the worker, set by bootstrap.py.
+WEB_SEARCH_EXTENSION = "$HOME/.local/share/agent-fleet/extensions/web-search/index.js"
+
+
+def render_remote_script(model: str, timeout_seconds: int = 600, research: bool = False) -> str:
+    """Script that runs on the worker. It contains no secrets; keys come from the env file.
+
+    Normal jobs keep pi's built-in tools and do not load extensions, as before.
+    Research jobs turn off the built-in tools (no bash, no file writes) and load only the
+    web_search extension. Nothing in the task text can change these flags.
+    """
     if not _MODEL_RE.match(model):
         raise RunError("model name contains unexpected characters")
     if not 1 <= timeout_seconds <= 3600:
         raise RunError("timeout_seconds must be between 1 and 3600")
+    if research:
+        tool_flags = (
+            f'--no-builtin-tools --no-extensions -e "{WEB_SEARCH_EXTENSION}" --tools web_search'
+        )
+    else:
+        tool_flags = ""
     return f"""#!/bin/bash
 export PATH="$HOME/.local/bin:$HOME/node/bin:$PATH" PI_TELEMETRY=0
 cd "$HOME/{REMOTE_JOB_DIR}" || exit 1
 set -a; . ./env; set +a
 # --no-context-files: do not load AGENTS.md / CLAUDE.md from the working directory.
 # Those files are untrusted input on a worker. --no-prompt-templates likewise stops template discovery.
-timeout {timeout_seconds} pi -p --no-context-files --no-prompt-templates --model {shlex.quote(model)} "$(cat task.txt)" > result.txt 2> stderr.txt
+timeout {timeout_seconds} pi -p --no-context-files --no-prompt-templates {tool_flags} --model {shlex.quote(model)} "$(cat task.txt)" > result.txt 2> stderr.txt
 echo $? > exit_code
 rm -f env
 """
@@ -191,13 +207,17 @@ def run_task(
     forward_env: tuple[str, ...] = DEFAULT_FORWARD_ENV,
     boot_timeout_seconds: int = 900,
     run_timeout_seconds: int = 600,
+    research: bool = False,
 ) -> RunResult:
     job_id = make_job_id(job_name)
     if not task.strip():
         raise RunError("task is empty")
     pubkey = Path(ssh_key_path + ".pub").expanduser().read_text()
+    # Research jobs also get the search key, and only that. Normal jobs never see it.
+    if research and tuple(forward_env) == DEFAULT_FORWARD_ENV:
+        forward_env = DEFAULT_FORWARD_ENV + RESEARCH_FORWARD_ENV
     forwarded = select_forwarded_env(env, forward_env)
-    script = render_remote_script(model, run_timeout_seconds)
+    script = render_remote_script(model, run_timeout_seconds, research=research)
 
     inst = provider.create_instance(
         name=job_id,

@@ -24,6 +24,7 @@ PI_PACKAGE = "@earendil-works/pi-coding-agent"
 PI_VERSION = "1.10.0"
 
 WORKER_DIR = Path(__file__).resolve().parents[2] / "worker"
+EXT_DIR = WORKER_DIR / "extensions"
 
 _PUBKEY_RE = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]+( [^\r\n]*)?$")
 
@@ -61,6 +62,14 @@ write_files:
     permissions: '0644'
     encoding: gzip+base64
     content: {npmrc}
+  - path: /usr/local/share/agent-fleet/extensions/web-search/index.js
+    permissions: '0644'
+    encoding: gzip+base64
+    content: {web_search_js}
+  - path: /usr/local/share/agent-fleet/extensions/web-search/package.json
+    permissions: '0644'
+    encoding: gzip+base64
+    content: {web_search_pkg}
 runcmd:
   - [/usr/local/bin/agent-fleet-setup]
 """
@@ -123,4 +132,6 @@ def render_cloud_init(public_key: str) -> str:
         package_json=_b64_gz((WORKER_DIR / "package.json").read_bytes()),
         package_lock=_b64_gz((WORKER_DIR / "package-lock.json").read_bytes()),
         npmrc=_b64_gz((WORKER_DIR / ".npmrc").read_bytes()),
+        web_search_js=_b64_gz((EXT_DIR / "web-search" / "index.js").read_bytes()),
+        web_search_pkg=_b64_gz((EXT_DIR / "web-search" / "package.json").read_bytes()),
     )

@@ -117,6 +117,7 @@ def cmd_run(args) -> int:
         region=args.region,
         image=image,
         ttl_minutes=args.ttl_minutes,
+        research=args.research,
     )
     print(json.dumps({
         "job_id": result.job_id,
@@ -166,6 +167,8 @@ def main(argv: list[str] | None = None) -> int:
     rn.add_argument("--region", default="nyc1")
     rn.add_argument("--image", default=None, help="defaults to AGENT_FLEET_IMAGE, else the stock Ubuntu image")
     rn.add_argument("--ttl-minutes", type=int, default=30)
+    rn.add_argument("--research", action="store_true",
+                    help="research job: web_search only, no shell or file tools; gets TAVILY_API_KEY")
     rn.set_defaults(func=cmd_run)
 
     args = parser.parse_args(argv)

@@ -35,7 +35,8 @@ def test_env_file_quotes_values_safely():
 def test_remote_script_contains_no_secret_values():
     script = render_remote_script("opencode-go/claude-haiku-5-5")
     assert "OPENCODE_API_KEY" not in script
-    assert "pi -p --no-context-files --no-prompt-templates --model" in script
+    assert "pi -p --no-context-files --no-prompt-templates" in script
+    assert "--model" in script
     assert "rm -f env" in script
 
 
@@ -138,3 +139,34 @@ def test_empty_task_is_rejected_before_creating_anything(pubkey_file, tmp_path):
             output_root=tmp_path / "out",
         )
     assert provider.destroyed == []
+
+
+def test_normal_job_has_no_research_tools():
+    script = render_remote_script("opencode-go/claude-haiku-5-5")
+    assert "--tools" not in script
+    assert "--no-builtin-tools" not in script
+    assert "web-search" not in script
+
+
+def test_research_job_is_limited_to_web_search():
+    script = render_remote_script("opencode-go/claude-haiku-5-5", research=True)
+    assert "--no-builtin-tools" in script
+    assert "--no-extensions" in script
+    assert "--tools web_search" in script
+    assert "web-search/index.js" in script
+
+
+def test_research_job_does_not_receive_the_provider_key_in_the_script():
+    # Keys travel in the env file over SSH, never in the script text.
+    script = render_remote_script("opencode-go/claude-haiku-5-5", research=True)
+    assert "TAVILY_API_KEY" not in script and "OPENCODE_API_KEY" not in script
+
+
+def test_research_forwards_search_key_only_for_research(monkeypatch):
+    from agent_fleet.core.runner import RESEARCH_FORWARD_ENV, DEFAULT_FORWARD_ENV, select_forwarded_env
+    env = {"OPENCODE_API_KEY": "m", "TAVILY_API_KEY": "t", "DIGITALOCEAN_TOKEN": "d"}
+    normal = select_forwarded_env(env, DEFAULT_FORWARD_ENV)
+    assert normal == {"OPENCODE_API_KEY": "m"}
+    research = select_forwarded_env(env, DEFAULT_FORWARD_ENV + RESEARCH_FORWARD_ENV)
+    assert research == {"OPENCODE_API_KEY": "m", "TAVILY_API_KEY": "t"}
+    assert "DIGITALOCEAN_TOKEN" not in research
