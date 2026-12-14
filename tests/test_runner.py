@@ -208,3 +208,28 @@ def test_each_run_gets_its_own_known_hosts(monkeypatch, pubkey_file, tmp_path):
 def test_explicit_known_hosts_is_used(monkeypatch, pubkey_file, tmp_path):
     mine = tmp_path / "mine"
     assert _known_hosts_used(monkeypatch, pubkey_file, tmp_path, known_hosts=str(mine)) == mine
+
+
+def test_temporary_known_hosts_is_removed_when_creation_fails(monkeypatch, pubkey_file, tmp_path):
+    temp_root = tmp_path / "temp"
+    temp_root.mkdir()
+    monkeypatch.setattr(runner.tempfile, "tempdir", str(temp_root))
+    provider = FakeProvider()
+
+    def fail_create(**kwargs):
+        assert list(temp_root.iterdir())  # the directory exists by now
+        raise OSError("api down")
+
+    provider.create_instance = fail_create
+    # Holding the exception keeps run_task's frame alive, so garbage collection cannot hide a leak.
+    with pytest.raises(OSError, match="api down") as info:
+        runner.run_task(
+            provider,
+            job_name="t4",
+            task="hi",
+            model="opencode-go/claude-haiku-5-5",
+            env={},
+            ssh_key_path=str(pubkey_file),
+            output_root=tmp_path / "out",
+        )
+    assert info.value and list(temp_root.iterdir()) == []

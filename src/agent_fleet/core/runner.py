@@ -228,15 +228,19 @@ def run_task(
     tmp = tempfile.TemporaryDirectory(prefix="agent-fleet-", ignore_cleanup_errors=True)
     kh = str(Path(known_hosts).expanduser()) if known_hosts else str(Path(tmp.name) / "known_hosts")
 
-    inst = provider.create_instance(
-        name=job_id,
-        size=size,
-        region=region,
-        image=image,
-        user_data=render_cloud_init(pubkey),
-        tags=build_tags(job_id, ttl_minutes),
-        ssh_key_ids=[],
-    )
+    try:
+        inst = provider.create_instance(
+            name=job_id,
+            size=size,
+            region=region,
+            image=image,
+            user_data=render_cloud_init(pubkey),
+            tags=build_tags(job_id, ttl_minutes),
+            ssh_key_ids=[],
+        )
+    except BaseException:
+        tmp.cleanup()  # the main try below, which normally does this, is never reached
+        raise
     droplet_id = inst.id
     key_path = str(Path(ssh_key_path).expanduser())
     try:
