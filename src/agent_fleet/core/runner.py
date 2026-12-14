@@ -77,6 +77,7 @@ def render_env_file(values: dict[str, str]) -> str:
 
 # Extensions that research jobs may use. Paths are fixed on the worker, set by bootstrap.py.
 WEB_SEARCH_EXTENSION = "$HOME/.local/share/agent-fleet/extensions/web-search/index.js"
+WEB_FETCH_EXTENSION = "$HOME/.local/share/agent-fleet/extensions/web-fetch/index.js"
 
 
 def render_remote_script(model: str, timeout_seconds: int = 600, research: bool = False) -> str:
@@ -92,7 +93,8 @@ def render_remote_script(model: str, timeout_seconds: int = 600, research: bool 
         raise RunError("timeout_seconds must be between 1 and 3600")
     if research:
         tool_flags = (
-            f'--no-builtin-tools --no-extensions -e "{WEB_SEARCH_EXTENSION}" --tools web_search'
+            f'--no-builtin-tools --no-extensions -e "{WEB_SEARCH_EXTENSION}" -e "{WEB_FETCH_EXTENSION}" '
+            f'--tools web_search,web_fetch'
         )
     else:
         tool_flags = ""

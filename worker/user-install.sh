@@ -27,3 +27,7 @@ ln -sf "$HOME/worker/node_modules/.bin/pi" "$HOME/.local/bin/pi"
 mkdir -p "$HOME/.local/share/agent-fleet/extensions/web-search"
 cp "$SRC/extensions/web-search/index.js" "$SRC/extensions/web-search/package.json" \
   "$HOME/.local/share/agent-fleet/extensions/web-search/"
+
+mkdir -p "$HOME/.local/share/agent-fleet/extensions/web-fetch"
+cp "$SRC/extensions/web-fetch/index.js" "$SRC/extensions/web-fetch/policy.js" "$SRC/extensions/web-fetch/package.json" \
+  "$HOME/.local/share/agent-fleet/extensions/web-fetch/"

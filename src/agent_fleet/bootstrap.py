@@ -70,6 +70,18 @@ write_files:
     permissions: '0644'
     encoding: gzip+base64
     content: {web_search_pkg}
+  - path: /usr/local/share/agent-fleet/extensions/web-fetch/index.js
+    permissions: '0644'
+    encoding: gzip+base64
+    content: {web_fetch_index_js}
+  - path: /usr/local/share/agent-fleet/extensions/web-fetch/policy.js
+    permissions: '0644'
+    encoding: gzip+base64
+    content: {web_fetch_policy_js}
+  - path: /usr/local/share/agent-fleet/extensions/web-fetch/package.json
+    permissions: '0644'
+    encoding: gzip+base64
+    content: {web_fetch_package_json}
 runcmd:
   - [/usr/local/bin/agent-fleet-setup]
 """
@@ -134,4 +146,7 @@ def render_cloud_init(public_key: str) -> str:
         npmrc=_b64_gz((WORKER_DIR / ".npmrc").read_bytes()),
         web_search_js=_b64_gz((EXT_DIR / "web-search" / "index.js").read_bytes()),
         web_search_pkg=_b64_gz((EXT_DIR / "web-search" / "package.json").read_bytes()),
+        web_fetch_index_js=_b64_gz((EXT_DIR / "web-fetch" / "index.js").read_bytes()),
+        web_fetch_policy_js=_b64_gz((EXT_DIR / "web-fetch" / "policy.js").read_bytes()),
+        web_fetch_package_json=_b64_gz((EXT_DIR / "web-fetch" / "package.json").read_bytes()),
     )
