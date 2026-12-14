@@ -32,14 +32,11 @@ def _load_env_settings() -> dict[str, str]:
 
 
 def cmd_up(args) -> int:
-    from .core.image import StaleImageError, resolve_image
+    from .core.image import resolve_image
 
     provider = _provider(args.provider)
     pubkey = Path(args.ssh_public_key).expanduser().read_text()
-    try:
-        image = resolve_image(args.image, _load_env_settings(), allow_stale=args.allow_stale_image)
-    except StaleImageError as exc:
-        raise SystemExit(f"error: {exc}")
+    image = resolve_image(args.image, _load_env_settings())
     tags = build_tags(args.name, args.ttl_minutes)
     inst = provider.create_instance(
         name=f"{args.name}",
@@ -104,12 +101,9 @@ def cmd_run(args) -> int:
     if not env_path.exists():
         raise SystemExit(f"env file not found: {env_path}")
     env = parse_env_file(env_path.read_text())
-    from .core.image import StaleImageError, resolve_image
+    from .core.image import resolve_image
 
-    try:
-        image = resolve_image(args.image, env, allow_stale=args.allow_stale_image)
-    except StaleImageError as exc:
-        raise SystemExit(f"error: {exc}")
+    image = resolve_image(args.image, env)
     result = run_task(
         provider,
         job_name=args.name,
@@ -145,7 +139,6 @@ def main(argv: list[str] | None = None) -> int:
     up.add_argument("--size", default="s-1vcpu-2gb")
     up.add_argument("--region", default="nyc1")
     up.add_argument("--image", default=None, help="defaults to AGENT_FLEET_IMAGE, else the stock Ubuntu image")
-    up.add_argument("--allow-stale-image", action="store_true", help="use a snapshot even if its tool versions don't match")
     up.add_argument("--ttl-minutes", type=int, default=60)
     up.add_argument("--ssh-public-key", default=str(DEFAULT_KEY))
     up.set_defaults(func=cmd_up)
@@ -172,7 +165,6 @@ def main(argv: list[str] | None = None) -> int:
     rn.add_argument("--size", default="s-1vcpu-2gb")
     rn.add_argument("--region", default="nyc1")
     rn.add_argument("--image", default=None, help="defaults to AGENT_FLEET_IMAGE, else the stock Ubuntu image")
-    rn.add_argument("--allow-stale-image", action="store_true", help="use a snapshot even if its tool versions don't match")
     rn.add_argument("--ttl-minutes", type=int, default=30)
     rn.set_defaults(func=cmd_run)
 
