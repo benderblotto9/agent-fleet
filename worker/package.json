@@ -1,0 +1,12 @@
+{
+  "name": "agent-fleet-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pinned worker tooling. The bootstrap installs from this directory.",
+  "engines": {
+    "node": ">=22.19.0 <23"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0"
+  }
+}
