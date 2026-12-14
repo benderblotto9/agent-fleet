@@ -1,26 +1,26 @@
-# Example config. Copy to local/config.yaml (git-ignored) and fill in real values.
-provider: digitalocean          # adapter name
-sizes:                          # abstract tiers, mapped per provider
+# Public configuration reference. Runtime secrets and account-specific values belong in the
+# local environment file (~/.config/agent-fleet/env), not in this repository.
+provider: digitalocean
+sizes:
   small: s-1vcpu-2gb
 region: nyc1
-ttl_minutes: 60                 # reaper destroys instances past their deadline
+ttl_minutes: 30
+
 tags:
   managed-by: agent-fleet
 
-# Outbound network allowlist for worker tools (for example web_fetch and search).
-# Only these hosts may be reached. Listing a host here does not make it safe to trust its content.
-# Keys are never stored here. They come from the environment, e.g. TAVILY_API_KEY, BRAVE_API_KEY.
+# The current worker tools enforce these hosts in code. This section documents the public
+# policy; it is not a secret store and is not currently loaded as runtime config by the CLI.
 network:
   allowed_hosts:
-    # Search API. Needs its key, passed through the env file.
-    - api.tavily.com          # POST /search
-    # Fetch targets for the web_fetch tool. Each is checked against robots.txt before fetching.
-    # - 1f916.ai
-    # - github.com
-    # - wttr.in
+    # Tavily search API; its key comes from TAVILY_API_KEY.
+    - api.tavily.com
+    # web_fetch targets.
+    - 1f916.ai
+    - github.com
+    - wttr.in
 
-# Hosts whose robots.txt returns a server error but publishes no rules. An operator decision,
-# recorded here so it is visible. Only these hosts get this treatment.
+# Operator-approved policy exception: wttr.in returns HTTP 500 for /robots.txt while its
+# project documentation describes curl/plain-text use. Other unreadable robots files fail closed.
 robots_no_rules_hosts:
-  - wttr.in   # robots.txt returns HTTP 500 with a "location not found" body. Project README
-              # describes plain-text curl use as intended. Approved by the operator.
+  - wttr.in
