@@ -1,0 +1,10 @@
+{
+  "name": "agent-fleet-web-search",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pi extension: web_search tool backed by the Tavily API.",
+  "type": "module",
+  "pi": {
+    "extensions": ["./index.js"]
+  }
+}
