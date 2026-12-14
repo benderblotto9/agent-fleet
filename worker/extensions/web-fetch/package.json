@@ -1,0 +1,10 @@
+{
+  "name": "agent-fleet-web-fetch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pi extension: web_fetch tool with allowlist, robots.txt checks and rate limit.",
+  "type": "module",
+  "pi": {
+    "extensions": ["./index.js"]
+  }
+}
