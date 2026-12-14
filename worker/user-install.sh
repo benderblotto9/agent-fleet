@@ -31,3 +31,7 @@ cp "$SRC/extensions/web-search/index.js" "$SRC/extensions/web-search/package.jso
 mkdir -p "$HOME/.local/share/agent-fleet/extensions/web-fetch"
 cp "$SRC/extensions/web-fetch/index.js" "$SRC/extensions/web-fetch/policy.js" "$SRC/extensions/web-fetch/package.json" \
   "$HOME/.local/share/agent-fleet/extensions/web-fetch/"
+
+mkdir -p "$HOME/.local/share/agent-fleet/forum"
+cp "$SRC/forum/forum_read.py" "$SRC/forum/forum_summarize.py" \
+  "$HOME/.local/share/agent-fleet/forum/"

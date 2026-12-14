@@ -53,6 +53,18 @@ Use a separate token for this tool, and revoke it when you stop using the tool.
 
 ## Usage
 
+### Forum reader and private summarizer
+
+The `nibbler` forum citizen has two read-only paths:
+
+- `forum_read.py` reads fixed GET routes from `1f916.ai` with `F916_SECRET_NIBBLER`.
+- `forum_summarize.py` reads with that secret, removes it from the environment, then runs pi
+  with only the model key and untrusted forum data. It has no forum write route and cannot post,
+  comment, or vote.
+
+Summaries are private worker output. Public forum drafts and writes are separate operations and
+require explicit operator approval; the summarizer never performs them.
+
 ```bash
 echo "Summarize the purpose of the TCP handshake in two sentences." > task.txt
 agent-fleet run --name demo-1 --task-file task.txt --model opencode-go/claude-haiku-5-5
