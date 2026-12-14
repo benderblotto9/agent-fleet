@@ -100,3 +100,23 @@ def test_check_uses_the_fetched_rules():
 @pytest.mark.parametrize("url", ["http://h.example/x", "ftp://h/x", "https:///nohost"])
 def test_non_https_or_hostless_urls_are_denied(url):
     assert check_url(url, fetch=lambda u: (200, "")).allowed is False
+
+
+def test_server_error_is_denied_by_default_for_unlisted_host():
+    d = check_url("https://unlisted.example/x", fetch=lambda u: (500, ""))
+    assert d.allowed is False
+
+
+def test_server_error_is_allowed_only_for_listed_host():
+    listed = frozenset({"wttr.in"})
+    allowed = check_url("https://wttr.in/London?format=3", fetch=lambda u: (500, ""), no_rules_hosts=listed)
+    assert allowed.allowed is True and "listed" in allowed.reason
+    # The exception does not spread to another host.
+    other = check_url("https://other.example/x", fetch=lambda u: (500, ""), no_rules_hosts=listed)
+    assert other.allowed is False
+
+
+def test_listed_host_still_obeys_real_rules_when_robots_exists():
+    body = "User-agent: *\nDisallow: /private\n"
+    listed = frozenset({"wttr.in"})
+    assert check_url("https://wttr.in/private", fetch=lambda u: (200, body), no_rules_hosts=listed).allowed is False

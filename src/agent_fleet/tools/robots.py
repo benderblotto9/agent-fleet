@@ -111,8 +111,12 @@ class Decision:
     reason: str
 
 
-def check_url(url: str, *, fetch=None) -> Decision:
-    """Decide whether we may fetch url, reading the host's robots.txt. Fails closed."""
+def check_url(url: str, *, fetch=None, no_rules_hosts: frozenset[str] = frozenset()) -> Decision:
+    """Decide whether we may fetch url, reading the host's robots.txt. Fails closed.
+
+    no_rules_hosts lists hosts whose robots.txt answers a server error with no rules published.
+    It is an explicit operator decision, read from config, and applies to those hosts only.
+    """
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         return Decision(False, "only https URLs with a host can be checked")
@@ -125,6 +129,10 @@ def check_url(url: str, *, fetch=None) -> Decision:
     if 400 <= status < 500:
         return Decision(True, f"robots.txt returned {status}; no rules apply")
     if status != 200:
+        # A server error normally means unknown, so deny. Only hosts an operator has explicitly
+        # listed in no_rules_hosts are treated as "no rules" for this case.
+        if parts.hostname.lower() in no_rules_hosts:
+            return Decision(True, f"robots.txt returned {status}; host is listed as having no rules")
         return Decision(False, f"robots.txt returned {status}; denied")
     groups = parse_robots(body)
     if is_allowed(groups, path):
