@@ -143,6 +143,37 @@ def _check(r: subprocess.CompletedProcess, what: str) -> bytes:
     return r.stdout
 
 
+class ManifestError(RuntimeError):
+    """The worker's recorded versions do not match what the controller expects."""
+
+
+def check_worker_manifest(host: str, key_path: str, known_hosts: str) -> dict:
+    """Read /var/lib/agent-fleet/manifest.json from the worker and compare it to bootstrap.py.
+
+    Raises ManifestError on a mismatch or if the manifest is missing. The worker is not
+    trusted to report its own versions accurately. This only catches drift and stale images.
+    """
+    import json as _json
+
+    from ..bootstrap import NODE_VERSION, PI_VERSION
+
+    r = _ssh(host, key_path, known_hosts, "cat /var/lib/agent-fleet/manifest.json", timeout=60)
+    if r.returncode != 0:
+        raise ManifestError("worker has no manifest; the image was not built by this bootstrap")
+    try:
+        m = _json.loads(r.stdout.decode(errors="replace"))
+    except ValueError:
+        raise ManifestError("worker manifest is not valid JSON") from None
+    problems = []
+    if m.get("node") != f"v{NODE_VERSION}":
+        problems.append(f"node {m.get('node')!r} != v{NODE_VERSION}")
+    if m.get("pi") != PI_VERSION:
+        problems.append(f"pi {m.get('pi')!r} != {PI_VERSION}")
+    if problems:
+        raise ManifestError("worker versions do not match: " + "; ".join(problems))
+    return m
+
+
 def run_task(
     provider: Provider,
     *,
@@ -183,6 +214,7 @@ def run_task(
     try:
         host = _wait_for_ip(provider, droplet_id, boot_timeout_seconds)
         _wait_for_ready(host, key_path, kh, boot_timeout_seconds)
+        check_worker_manifest(host, key_path, kh)
 
         _check(_ssh(host, key_path, kh, f"mkdir -p ~/{REMOTE_JOB_DIR} && chmod 700 ~/{REMOTE_JOB_DIR}"), "create job dir")
         _check(_ssh(host, key_path, kh, f"cat > ~/{REMOTE_JOB_DIR}/task.txt", stdin=task.encode()), "upload task")
