@@ -21,15 +21,31 @@ def _provider(name: str):
     raise SystemExit(f"unknown provider: {name}")
 
 
+def _load_env_settings() -> dict[str, str]:
+    """Read ~/.config/agent-fleet/env (or AGENT_FLEET_ENV_FILE). Returns {} if absent."""
+    from .core.runner import parse_env_file
+
+    path = Path(os.environ.get("AGENT_FLEET_ENV_FILE", "~/.config/agent-fleet/env")).expanduser()
+    if not path.exists():
+        return {}
+    return parse_env_file(path.read_text())
+
+
 def cmd_up(args) -> int:
+    from .core.image import StaleImageError, resolve_image
+
     provider = _provider(args.provider)
     pubkey = Path(args.ssh_public_key).expanduser().read_text()
+    try:
+        image = resolve_image(args.image, _load_env_settings(), allow_stale=args.allow_stale_image)
+    except StaleImageError as exc:
+        raise SystemExit(f"error: {exc}")
     tags = build_tags(args.name, args.ttl_minutes)
     inst = provider.create_instance(
         name=f"{args.name}",
         size=args.size,
         region=args.region,
-        image=args.image,
+        image=image,
         user_data=render_cloud_init(pubkey),
         tags=tags,
         ssh_key_ids=[],
@@ -88,6 +104,12 @@ def cmd_run(args) -> int:
     if not env_path.exists():
         raise SystemExit(f"env file not found: {env_path}")
     env = parse_env_file(env_path.read_text())
+    from .core.image import StaleImageError, resolve_image
+
+    try:
+        image = resolve_image(args.image, env, allow_stale=args.allow_stale_image)
+    except StaleImageError as exc:
+        raise SystemExit(f"error: {exc}")
     result = run_task(
         provider,
         job_name=args.name,
@@ -99,7 +121,7 @@ def cmd_run(args) -> int:
         output_root=_P(args.output_dir),
         size=args.size,
         region=args.region,
-        image=args.image,
+        image=image,
         ttl_minutes=args.ttl_minutes,
     )
     print(json.dumps({
@@ -122,7 +144,8 @@ def main(argv: list[str] | None = None) -> int:
     up.add_argument("--name", required=True, help="job name: lowercase letters, digits, dashes")
     up.add_argument("--size", default="s-1vcpu-2gb")
     up.add_argument("--region", default="nyc1")
-    up.add_argument("--image", default="ubuntu-24-04-x64")
+    up.add_argument("--image", default=None, help="defaults to AGENT_FLEET_IMAGE, else the stock Ubuntu image")
+    up.add_argument("--allow-stale-image", action="store_true", help="use a snapshot even if its tool versions don't match")
     up.add_argument("--ttl-minutes", type=int, default=60)
     up.add_argument("--ssh-public-key", default=str(DEFAULT_KEY))
     up.set_defaults(func=cmd_up)
@@ -148,7 +171,8 @@ def main(argv: list[str] | None = None) -> int:
     rn.add_argument("--output-dir", default="~/.local/share/agent-fleet/runs")
     rn.add_argument("--size", default="s-1vcpu-2gb")
     rn.add_argument("--region", default="nyc1")
-    rn.add_argument("--image", default="ubuntu-24-04-x64")
+    rn.add_argument("--image", default=None, help="defaults to AGENT_FLEET_IMAGE, else the stock Ubuntu image")
+    rn.add_argument("--allow-stale-image", action="store_true", help="use a snapshot even if its tool versions don't match")
     rn.add_argument("--ttl-minutes", type=int, default=30)
     rn.set_defaults(func=cmd_run)
 
