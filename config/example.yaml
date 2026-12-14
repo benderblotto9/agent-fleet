@@ -12,10 +12,9 @@ tags:
 # Keys are never stored here. They come from the environment, e.g. TAVILY_API_KEY, BRAVE_API_KEY.
 network:
   allowed_hosts:
-    # Search APIs. Each needs its own key, passed through the env file.
+    # Search API. Needs its key, passed through the env file.
     - api.tavily.com          # POST /search
-    - api.search.brave.com    # GET /res/v1/web/search, header X-Subscription-Token
-    # Fetch targets for the web_fetch tool, added after robots.txt checks are in place.
+    # Fetch targets for the web_fetch tool. Each is checked against robots.txt before fetching.
     # - 1f916.ai
     # - github.com
     # - wttr.in
